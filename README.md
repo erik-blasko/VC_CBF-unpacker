@@ -15,14 +15,34 @@ Correctly handles **multi-chunk LZW compression** — a known issue in other CBF
 
 Larger files in CBF archives are split into multiple consecutive LZW chunks. Each chunk has a 12-byte header (`[..]` magic + sizes). Most existing tools read only the first chunk, resulting in truncated DDS textures, broken BES models, and incomplete BMP images. This unpacker reads all chunks.
 
+## Download
+
+Get the latest version from the [Releases](https://github.com/erik-blasko/VCUnpacker-cbf/releases) page:
+
+- **`cbf_unpacker.exe`** — standalone Windows executable, no Python needed
+- **`cbf_unpacker.py`** — Python script for any platform
+
 ## Requirements
 
-- Python 3.6 or newer
-- No additional dependencies (pure Python, standard library only)
+- **Windows .exe:** none (Windows 10 or newer, 64-bit)
+- **Python script:** Python 3.6 or newer, no additional dependencies (standard library only)
 
 ## Usage
 
 All commands below are for **Windows PowerShell** (or Command Prompt). On Linux/macOS, the syntax is the same.
+
+### Using the .exe
+
+`cbf_unpacker.exe` is a command-line tool. Double-clicking it only flashes a console window. Run it from PowerShell or Command Prompt instead. It takes the same arguments as the Python script. Replace `python cbf_unpacker.py` in the examples below with `cbf_unpacker.exe`:
+
+```powershell
+.\cbf_unpacker.exe vietcong_cz_01.cbf .unpacked/VC
+.\cbf_unpacker.exe addons/reddawn/reddawn.cbf --list
+```
+
+Tip: put `cbf_unpacker.exe` into your Vietcong folder (or anywhere on your `PATH`) so the archive paths stay short.
+
+> Some antivirus programs flag PyInstaller-built executables as suspicious (false positive). If this happens, use the Python script instead, or build the .exe yourself (see [Building the .exe](#building-the-exe)).
 
 ### Extract entire CBF archive
 
@@ -91,6 +111,17 @@ with open('vietcong_cz_01.cbf', 'rb') as f:
         data, chunks = extract_file(f, entry['offset'], entry['size'])
         # write data to disk
 ```
+
+## Building the .exe
+
+The release executable is built with [PyInstaller](https://pyinstaller.org/):
+
+```powershell
+python -m pip install pyinstaller
+python -m PyInstaller --onefile --console --name cbf_unpacker cbf_unpacker.py
+```
+
+The result is written to `dist\cbf_unpacker.exe`.
 
 ## Tested on
 

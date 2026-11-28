@@ -18,3 +18,8 @@ extract_all.bat
 # Test data (don't commit game files)
 *.cbf
 extracted/
+
+# PyInstaller build output
+build/
+dist/
+*.spec
