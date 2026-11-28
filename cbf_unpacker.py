@@ -18,13 +18,14 @@ import sys
 import argparse
 import time
 import re
+import fnmatch
 from pathlib import Path
 
 # ============================================================================
 # Constants
 # ============================================================================
 
-VERSION = '1.0.2'
+VERSION = '1.0.3'
 
 CBF_SIGNATURE = b'BIGF'
 LZW_MAGIC = b'[..]'
@@ -283,24 +284,275 @@ def format_size(size):
         return f"{size / 1024:.1f} KB"
     return f"{size} B"
 
-def main(argv=None, prog=None, output_next_to_archive=False):
+def stdin_is_console():
+    """True if a person can answer a question on stdin."""
+    try:
+        if not sys.stdin.isatty():
+            return False
+        if os.name == 'nt':
+            # isatty() is also True for the NUL device on Windows.
+            import ctypes
+            import msvcrt
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            mode = ctypes.c_uint()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+        return True
+    except Exception:
+        return False
+
+
+def find_existing(entries, output_dir):
+    """Archive entries that already exist as files in output_dir."""
+    return [e['filename'] for e in entries
+            if (output_dir / e['filename'].replace('/', os.sep)).is_file()]
+
+
+def print_overwrite_warning(existing, total):
+    print(f"\n  WARNING: {len(existing)} of {total} files already exist there:")
+    for name in existing[:5]:
+        print(f"    - {name}")
+    if len(existing) > 5:
+        print(f"    ... and {len(existing) - 5} more")
+    print("  They will be replaced by the versions from this archive.")
+    print("  (Extracting an older patch over a newer one restores old files.)")
+
+
+def ask_yes_no(question):
+    """Ask until the user answers y or n. Returns False on end of input."""
+    while True:
+        try:
+            answer = input(f"\n  {question} (y/n) ").strip().lower()
+        except EOFError:
+            print()
+            return False
+        if answer in ('y', 'yes', 'a', 'ano', 'áno'):
+            return True
+        if answer in ('n', 'no', 'nie'):
+            return False
+        print("  Please type y or n.")
+
+
+def normalize_ext(ext):
+    """'dds' / '.DDS' -> '.dds'; empty -> None."""
+    if not ext:
+        return None
+    ext = ext.strip().lower()
+    return ext if ext.startswith('.') else '.' + ext
+
+
+def filter_entries(entries, ext):
+    if not ext:
+        return entries
+    return [e for e in entries if e['filename'].lower().endswith(ext)]
+
+
+def print_listing(entries):
+    print(f"\n  {'Size':>10}  Filename")
+    print(f"  {'-'*10}  {'-'*60}")
+    for e in entries:
+        print(f"  {e['size']:>10}  {e['filename']}")
+    print(f"\n  Total: {len(entries)} files")
+
+
+def files(n, kind=None):
+    """'1 file', '3 files', '1 .bes file' ..."""
+    noun = 'file' if n == 1 else 'files'
+    return f"{n} {kind} {noun}" if kind else f"{n} {noun}"
+
+
+def prompt(text):
+    """input() that returns None when the user presses Ctrl+C (or at end of
+    input). Callers treat None as 'back' / 'cancel'."""
+    try:
+        return input(text).strip()
+    except (EOFError, KeyboardInterrupt):
+        # On Windows, Ctrl+C during input() first raises EOFError and the
+        # KeyboardInterrupt arrives a moment later; absorb it here so it
+        # does not hit whatever code runs next.
+        try:
+            time.sleep(0.2)
+        except KeyboardInterrupt:
+            pass
+        print()
+        return None
+
+
+def split_patterns(text):
+    """Split pattern input on spaces/commas; double quotes group words."""
+    out = []
+    for q, w in re.findall(r'"([^"]*)"|([^\s,]+)', text or ''):
+        p = (q or w).strip()
+        if p:
+            out.append(p)
+    return out
+
+
+def select_entries(entries, patterns):
+    """Entries matching any of the patterns (case-insensitive).
+    '*.dds'       file type          '*ak47*'     part of the path
+    'g/weapons/*' folder             'hud_1.tga'  exact file name or path
+    A pattern without wildcards also matches a whole folder."""
+    pats = [p.replace('\\', '/').lower().lstrip('/') for p in patterns]
+    result = []
+    for e in entries:
+        path = e['filename'].lower()
+        base = path.rsplit('/', 1)[-1]
+        for p in pats:
+            if any(ch in p for ch in '*?['):
+                if fnmatch.fnmatchcase(path, p) or ('/' not in p and fnmatch.fnmatchcase(base, p)):
+                    break
+            elif path == p or base == p or path.startswith(p.rstrip('/') + '/'):
+                break
+        else:
+            continue
+        result.append(e)
+    return result
+
+
+def parse_numbers(text, count):
+    """'1,3,5-8' -> [0, 2, 4, 5, 6, 7]. Returns None if invalid."""
+    picked = []
+    for part in re.split(r'[\s,]+', text.strip()):
+        if not part:
+            continue
+        m = re.fullmatch(r'(\d+)(?:-(\d+))?', part)
+        if not m:
+            return None
+        a = int(m.group(1))
+        b = int(m.group(2) or a)
+        if a > b:
+            a, b = b, a
+        if a < 1 or b > count:
+            return None
+        picked.extend(i for i in range(a - 1, b) if i not in picked)
+    return picked or None
+
+
+PICK_LIMIT = 50     # matches up to this many are shown numbered for picking
+
+
+def choose_files(all_entries):
+    """Ask for patterns, show matches, optionally pick by number.
+    Returns (entries, label), or None to keep the current selection."""
+    print("\n  Patterns: *.dds (type), *ak47* (part of name), g/weapons/* (folder),")
+    print("  or an exact file name. Several patterns can be separated by spaces.")
+    print("  * = all files, Enter or 0 = back")
+    text = prompt("  Pattern(s): ")
+    if not text or text == '0':
+        return None
+    patterns = split_patterns(text)
+    if not patterns:
+        return None
+    if patterns == ['*']:
+        return all_entries, None
+
+    matches = select_entries(all_entries, patterns)
+    label = ' '.join(patterns)
+    if not matches:
+        print(f"\n  No files match: {label}")
+        return None
+
+    if len(matches) == 1:
+        print(f"\n  Found: {matches[0]['filename']}")
+        return matches, matches[0]['filename']
+
+    print(f"\n  Found {files(len(matches))}:")
+    if len(matches) > PICK_LIMIT:
+        for e in matches[:20]:
+            print(f"         {e['filename']}")
+        print(f"         ... and {len(matches) - 20} more")
+        print(f"  (Narrow the pattern to pick single files; at most {PICK_LIMIT} can be picked by number.)")
+        answer = prompt(f"\n  Use all {len(matches)} files? (y/n) ")
+        if answer and answer.lower() in ('y', 'yes', 'a', 'ano', 'áno'):
+            return matches, label
+        return None
+
+    width = len(str(len(matches)))
+    for i, e in enumerate(matches, 1):
+        print(f"    [{i:>{width}}]  {e['filename']}")
+    while True:
+        answer = prompt(f"\n  Pick numbers (e.g. 1,3,5-8), * = all {len(matches)}, Enter or 0 = back: ")
+        if not answer or answer == '0':
+            return None
+        if answer == '*':
+            return matches, label
+        picked = parse_numbers(answer, len(matches))
+        if picked is None:
+            print(f"  Please type numbers between 1 and {len(matches)}.")
+            continue
+        chosen = [matches[i] for i in picked]
+        if len(chosen) == 1:
+            return chosen, chosen[0]['filename']
+        return chosen, f"{len(chosen)} picked from {label}"
+
+
+def interactive_menu(all_entries, output_dir, entries, label):
+    """Show archive details and a menu until the user extracts or cancels.
+    Returns (output_dir, entries) to extract, or None to cancel."""
+    while True:
+        existing = find_existing(entries, output_dir)
+        size = format_size(sum(e['size'] for e in entries))
+
+        print(f"\n  Extract to:  {output_dir.resolve()}")
+        if label:
+            print(f"  Files:       {files(len(entries))}, {size}  ({label})")
+        else:
+            print(f"  Files:       all ({files(len(entries))}, {size})")
+        if existing:
+            print_overwrite_warning(existing, len(entries))
+
+        if not entries:
+            print("\n  Nothing selected.")
+            first = None
+        elif existing:
+            first = f"Extract and overwrite {files(len(existing))}"
+        else:
+            first = "Extract"
+
+        print()
+        if first:
+            print(f"  [1] {first}")
+        print("  [2] Change destination folder")
+        print("  [3] Select files (by type, name or folder)")
+        print("  [4] List files")
+        print("  [0] Cancel")
+
+        choice = prompt("\n  Choice: ")
+        if choice is None or choice == '0':
+            return None
+        if choice == '1' and first:
+            return output_dir, entries
+        if choice == '2':
+            new = prompt("\n  New destination folder (Enter or 0 = back):\n  > ")
+            if new and new != '0':
+                new = new.strip('"')
+                output_dir = Path(os.path.expandvars(os.path.expanduser(new)))
+        elif choice == '3':
+            result = choose_files(all_entries)
+            if result is not None:
+                entries, label = result
+        elif choice == '4':
+            print_listing(entries)
+        else:
+            print("  Please choose one of the numbers above.")
+        print()
+
+
+def main(argv=None, prog=None, output_next_to_archive=False, confirm=False):
     parser = argparse.ArgumentParser(
         prog=prog,
-        description='Vietcong CBF Unpacker — extracts files from .CBF archives',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-  %(prog)s game.cbf output/              Extract all files
-  %(prog)s game.cbf output/ --filter .dds   Extract only DDS textures
-  %(prog)s game.cbf output/ --filter .bes   Extract only BES models
-  %(prog)s game.cbf --list                  List files without extracting
-        """)
+        description='Vietcong CBF Unpacker - extracts files from .CBF archives')
     parser.add_argument('cbf', help='Input .CBF archive')
     parser.add_argument('output', nargs='?', default=None, help='Output directory (default: .unpacked)')
     parser.add_argument('--list', '-l', action='store_true', help='List files without extracting')
     parser.add_argument('--filter', '-f', default=None, help='Extract only files matching extension (e.g. .dds)')
+    parser.add_argument('--select', '-s', action='append', metavar='PATTERN',
+                        help='Extract only matching files, e.g. "*ak47*", "g/weapons/*", '
+                             '"hud_1.tga" (repeatable; commas separate patterns)')
     parser.add_argument('--verbose', '-v', action='store_true', help='Show each extracted file')
     parser.add_argument('--quiet', '-q', action='store_true', help='Minimal output')
+    parser.add_argument('--overwrite', '-y', action='store_true',
+                        help='Overwrite existing files without asking')
     args = parser.parse_args(argv)
 
     if args.output is None:
@@ -317,30 +569,50 @@ Examples:
     if not args.quiet:
         print(f"\nVietcong CBF Unpacker v{VERSION}")
         print(f"{'=' * 40}")
-    entries = parse_cbf(args.cbf, quiet=args.quiet)
-
-    # Filter
-    if args.filter:
-        ext = args.filter.lower()
-        if not ext.startswith('.'):
-            ext = '.' + ext
-        entries = [e for e in entries if e['filename'].lower().endswith(ext)]
-        if not args.quiet:
-            print(f"  Filtered: {len(entries)} {ext} files")
+    all_entries = parse_cbf(args.cbf, quiet=args.quiet)
+    ext = normalize_ext(args.filter)
+    entries = filter_entries(all_entries, ext)
+    labels = [f"*{ext}"] if ext else []
+    if args.select:
+        patterns = [p for value in args.select for p in split_patterns(value)]
+        entries = select_entries(entries, patterns)
+        labels += patterns
+    label = ' '.join(labels) or None
+    if label and not args.quiet and not confirm:
+        print(f"  Selected: {files(len(entries))} ({label})")
 
     # List mode
     if args.list:
-        print(f"\n  {'Size':>10}  Filename")
-        print(f"  {'-'*10}  {'-'*60}")
-        for e in entries:
-            print(f"  {e['size']:>10}  {e['filename']}")
-        print(f"\n  Total: {len(entries)} files")
+        print_listing(entries)
         return
 
     # Extract
     output_dir = Path(args.output)
+
+    if confirm and not args.overwrite:
+        # Interactive: show details and let the user choose what to do.
+        choice = interactive_menu(all_entries, output_dir, entries, label)
+        if choice is None:
+            print("  Cancelled, nothing was extracted.")
+            return
+        output_dir, entries = choice
+        existing = []
+    else:
+        existing = find_existing(entries, output_dir)
+
+    if existing and not args.overwrite:
+        # Command line: ask only when something would be overwritten.
+        print(f"\n  Output folder: {output_dir.resolve()}")
+        print_overwrite_warning(existing, len(entries))
+        if not stdin_is_console():
+            print("\n  Aborted. Use --overwrite to replace existing files.")
+            sys.exit(1)
+        if not ask_yes_no(f"Overwrite {len(existing)} existing files?"):
+            print("  Cancelled, nothing was extracted.")
+            sys.exit(1)
+
     if not args.quiet:
-        print(f"\n  Extracting to: {output_dir}")
+        print(f"\n  Extracting to: {output_dir.resolve()}")
         print()
 
     extracted = 0
@@ -415,26 +687,16 @@ def launched_from_explorer():
 
 
 INTERACTIVE_HELP = """
+  Paste or type the path of a .cbf file and press Enter. You will see the
+  archive details and a menu to choose the destination folder, file types,
+  list the files, or extract. Paths can be pasted with Ctrl+V or right-click.
+
   Commands:
-    <file.cbf> [output_dir] [options]   Extract an archive
-    cd <folder>                         Change the current folder
-    help                                Show this help
-    help options                        Show all options
-    exit                                Close the program
-
-  Options:
-    --list, -l          List files without extracting
-    --filter, -f .ext   Extract only one file type (e.g. .dds, .bes)
-    --verbose, -v       Show each extracted file
-
-  Without output_dir, files go to a '.unpacked' folder next to the archive.
-  Tip: drag a .cbf file into this window to paste its path.
-
-  Examples:
-    cd "D:\\Games\\Vietcong"
-    vietcong_en_01.cbf .unpacked\\VC
-    addons\\reddawn\\reddawn.cbf --filter .bes
-    vietcong_101.cbf --list
+    open            Pick .cbf files in a window
+    cd <folder>     Change the current folder
+    help            Show this help
+    cls             Clear the screen
+    exit            Close the program
 """
 
 # Leading tokens dropped from interactive input, so that commands copied
@@ -452,14 +714,77 @@ def split_command(line):
     return tokens
 
 
+def pick_cbf_files():
+    """Show the standard Windows 'Open' dialog and return the selected .cbf
+    paths (empty list if cancelled or not on Windows)."""
+    if os.name != 'nt':
+        print("  'open' is only available on Windows.")
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ('lStructSize', wintypes.DWORD), ('hwndOwner', wintypes.HWND),
+            ('hInstance', wintypes.HINSTANCE), ('lpstrFilter', ctypes.c_void_p),
+            ('lpstrCustomFilter', ctypes.c_void_p), ('nMaxCustFilter', wintypes.DWORD),
+            ('nFilterIndex', wintypes.DWORD), ('lpstrFile', ctypes.c_void_p),
+            ('nMaxFile', wintypes.DWORD), ('lpstrFileTitle', ctypes.c_void_p),
+            ('nMaxFileTitle', wintypes.DWORD), ('lpstrInitialDir', ctypes.c_wchar_p),
+            ('lpstrTitle', ctypes.c_wchar_p), ('Flags', wintypes.DWORD),
+            ('nFileOffset', wintypes.WORD), ('nFileExtension', wintypes.WORD),
+            ('lpstrDefExt', ctypes.c_wchar_p), ('lCustData', wintypes.LPARAM),
+            ('lpfnHook', ctypes.c_void_p), ('lpTemplateName', ctypes.c_wchar_p),
+            ('pvReserved', ctypes.c_void_p), ('dwReserved', wintypes.DWORD),
+            ('FlagsEx', wintypes.DWORD),
+        ]
+
+    OFN_ALLOWMULTISELECT = 0x200
+    OFN_PATHMUSTEXIST = 0x800
+    OFN_FILEMUSTEXIST = 0x1000
+    OFN_NOCHANGEDIR = 0x8
+    OFN_EXPLORER = 0x80000
+
+    filt = ctypes.create_unicode_buffer(
+        'CBF archives (*.cbf)\0*.cbf\0All files (*.*)\0*.*\0\0')
+    buf = ctypes.create_unicode_buffer(65536)
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.hwndOwner = ctypes.windll.kernel32.GetConsoleWindow()
+    ofn.lpstrFilter = ctypes.addressof(filt)
+    ofn.nFilterIndex = 1
+    ofn.lpstrFile = ctypes.addressof(buf)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrInitialDir = os.getcwd()
+    ofn.lpstrTitle = 'Select CBF archives to extract'
+    ofn.Flags = (OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST |
+                 OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR)
+
+    if not ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
+        return []
+    # Result: "C:\dir\file.cbf\0\0" (one file) or "C:\dir\0a.cbf\0b.cbf\0\0"
+    parts = []
+    for item in buf[:].split('\0'):
+        if not item:
+            break
+        parts.append(item)
+    if len(parts) == 1:
+        return parts
+    return [os.path.join(parts[0], name) for name in parts[1:]]
+
+
 def run_command(argv):
     """Run one extraction command without leaving the interactive session."""
     try:
-        main(argv, prog='cbf', output_next_to_archive=True)
+        main(argv, prog='cbf', output_next_to_archive=True, confirm=True)
     except SystemExit:
         pass  # argparse errors / --help / file not found
     except KeyboardInterrupt:
-        print("\n  Cancelled.")
+        try:
+            time.sleep(0.2)
+        except KeyboardInterrupt:
+            pass
+        print("\n  Cancelled. Files extracted so far were kept.")
     except Exception as e:
         print(f"\n  ERROR: {e}")
 
@@ -470,18 +795,28 @@ def run_from_explorer(paths):
     print(f"\nVietcong CBF Unpacker v{VERSION}")
     print(f"{'=' * 40}")
 
+    # Resolve dropped files first, then start in the program's own folder
+    # (Explorer and shortcuts may set a different working directory).
+    paths = [os.path.abspath(p) for p in paths]
+    if getattr(sys, 'frozen', False):
+        home = os.path.dirname(sys.executable)
+    else:
+        home = os.path.dirname(os.path.abspath(__file__))
+    try:
+        os.chdir(home)
+    except OSError:
+        pass
+
     for path in paths:  # files dropped onto the .exe
         run_command([path])
 
     print(INTERACTIVE_HELP)
     while True:
-        try:
-            line = input(f"cbf {os.getcwd()}> ").strip()
-        except EOFError:
-            return
-        except KeyboardInterrupt:
-            print()
-            continue
+        line = prompt(f"cbf {os.getcwd()}> ")
+        if line is None:
+            if stdin_is_console():
+                continue  # Ctrl+C: ignore, the window stays open
+            return        # real end of input (stdin redirected)
 
         tokens = split_command(line)
         if not tokens:
@@ -503,6 +838,13 @@ def run_from_explorer(paths):
                 os.chdir(os.path.expandvars(os.path.expanduser(' '.join(tokens[1:]))))
             except OSError as e:
                 print(f"  Cannot change folder: {e.strerror}")
+        elif cmd in ('open', 'browse'):
+            chosen = pick_cbf_files()
+            if not chosen:
+                print("  No file selected.")
+            for path in chosen:
+                run_command([path] + tokens[1:])
+                print()
         elif cmd in ('cls', 'clear'):
             os.system('cls' if os.name == 'nt' else 'clear')
         else:
@@ -514,4 +856,8 @@ if __name__ == '__main__':
     if launched_from_explorer():
         run_from_explorer(sys.argv[1:])
     else:
-        main()
+        try:
+            main()
+        except KeyboardInterrupt:
+            print("\n  Cancelled. Files extracted so far were kept.")
+            sys.exit(130)

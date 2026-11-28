@@ -1,4 +1,4 @@
-# Vietcong CBF Unpacker v1.0.2
+# Vietcong CBF Unpacker v1.0.3
 
 Python unpacker for CBF archives from the game **Vietcong** (2003, Pterodon/Illusion Softworks).
 
@@ -33,25 +33,66 @@ All commands below are for **Windows PowerShell** (or Command Prompt). On Linux/
 
 ### Using the .exe
 
-**Double-click:** opens an interactive prompt. Type a command and press Enter. The window stays open for more commands until you close it or type `exit`.
+**Double-click:** opens an interactive prompt. Paste or type the path of a `.cbf` file (or type `open` to pick files in a dialog) and press Enter. The program shows the archive details and a menu:
 
 ```
-cbf D:\Games\Vietcong> vietcong_cz_01.cbf .unpacked\VC
-cbf D:\Games\Vietcong> addons\reddawn\reddawn.cbf --filter .bes
-cbf D:\Games\Vietcong> vietcong_101.cbf --list
+cbf D:\Games\Vietcong> "F:\Vietcong\vietcong_140.cbf"
+
+  Archive: vietcong_140.cbf
+  Version: ZBL1 (encrypted)
+  Files: 434
+
+  Extract to:  F:\Vietcong\.unpacked
+  Files:       all (434 files, 15.1 MB)
+
+  [1] Extract
+  [2] Change destination folder
+  [3] Select files (by type, name or folder)
+  [4] List files
+  [0] Cancel
+
+  Choice:
 ```
+
+By default, files go to a `.unpacked` folder next to the archive. After changing the folder or the selection, the details and menu are shown again. If files would be replaced, a warning lists them and option 1 becomes *Extract and overwrite N files*. Choose `0` to cancel without changes.
+
+**Going back:** in every question inside the menu (folder, patterns, numbers), press Enter or type `0` to go back without changes. Ctrl+C also goes back one step: from a question to the menu, from the menu to the `cbf>` prompt. During extraction, Ctrl+C stops it (files extracted so far are kept). Ctrl+C never closes the window.
+
+**Selecting files** (option 3): type one or more patterns, separated by spaces, or `*` to select all files again. Case does not matter, and `/` or `\` both work.
+
+| Pattern | Selects |
+|---------|---------|
+| `*.dds` | all files of one type |
+| `*ak47*` | files whose path contains "ak47" |
+| `g/weapons/*` or `g\weapons` | everything in a folder |
+| `hud_1.tga` | one file by name (or by full path) |
+
+Up to 50 matching files are listed with numbers, so you can pick only some of them (e.g. `1,3,5-8`), or type `*` to take all. With more matches, the first 20 are shown and you can take all or narrow the pattern.
+
+```
+  Pattern(s): *ak47*
+
+  Found 21 files:
+    [ 1]  G/WEAPONS/VVH_AK47/3PV/0_BAYONET.STG
+    ...
+    [21]  G/WEAPONS/VVH_AK47/VVH_AK47_FPV.SCR
+
+  Pick numbers (e.g. 1,3,5-8), * = all 21, Enter or 0 = back: 18-21
+```
+
+The window stays open for more archives until you close it or type `exit`. Other commands:
 
 | Command | Description |
 |---------|-------------|
-| `<file.cbf> [output_dir] [options]` | Extract an archive (same options as below). Without `output_dir`, files go to a `.unpacked` folder next to the archive. |
+| `open` | Pick one or more `.cbf` files in a standard Windows dialog |
 | `cd <folder>` | Change the current folder |
-| `help` / `help options` | Show help / all options |
+| `help` | Show help |
 | `cls` | Clear the screen |
 | `exit` | Close the program |
 
-You can drag a `.cbf` file into the window to paste its path. Commands copied from this README (`python cbf_unpacker.py ...`) also work as typed.
+Paths can be pasted with Ctrl+V or right-click (in Explorer, *Shift + right-click* a file → *Copy as path*).
 
-**Drag & drop:** drag one or more `.cbf` files onto `cbf_unpacker.exe` in Explorer. Each archive is extracted into a `.unpacked` folder next to it, and the interactive prompt opens afterwards.
+**Drag & drop:** drag one or more `.cbf` files onto `cbf_unpacker.exe` in Explorer. The same details and menu are shown for each archive.
 
 **Command line:** in PowerShell or Command Prompt, the .exe takes the same arguments as the Python script. Replace `python cbf_unpacker.py` in the examples below with `cbf_unpacker.exe`:
 
@@ -85,17 +126,44 @@ python cbf_unpacker.py <file.cbf> <output_dir> --filter .dds
 python cbf_unpacker.py <file.cbf> <output_dir> --filter .bes
 ```
 
+### Extract only selected files
+
+`--select` (`-s`) takes the same patterns as the interactive menu. Repeat it or separate patterns with commas. It can be combined with `--filter` and `--list`.
+
+```bash
+python cbf_unpacker.py <file.cbf> <output_dir> --select "*ak47*"
+python cbf_unpacker.py <file.cbf> <output_dir> --select "g/weapons/*" --filter .bes
+python cbf_unpacker.py <file.cbf> <output_dir> -s "hud_1.tga,ammo_ico.tga"
+python cbf_unpacker.py <file.cbf> --list --select "g/textures/hud"
+```
+
 ### List contents without extracting
 
 ```bash
 python cbf_unpacker.py <file.cbf> --list
 ```
 
+### Existing files
+
+If the output folder already contains files that the archive would replace, the unpacker shows a warning with the number of affected files and asks `Overwrite N existing files? (y/n)`. Answering `n` cancels the extraction and leaves the files untouched.
+
+This prevents accidents like extracting an older patch over a folder that already contains files from a newer patch, which would silently restore the old versions.
+
+To overwrite without being asked (for example in batch scripts), add `--overwrite` (`-y`):
+
+```bash
+python cbf_unpacker.py <file.cbf> <output_dir> --overwrite
+```
+
+When there is no console to ask (output redirected, scheduled task), the unpacker refuses to overwrite and exits with code 1 unless `--overwrite` is given.
+
 ### Example: Extract the full game
 
 Assuming Vietcong is installed in `<VCDIR>` and you want to extract to `<VCDIR>/.unpacked`.
 
 CBF filenames contain a language code (`cz` = Czech, `en` = English, `de` = German, etc.). Replace `cz` with your language version in the commands below.
+
+Run the commands in the order shown. `vietcong_cz_gsp.cbf` shares a few files with `vietcong_cz_dub.cbf`, so the unpacker asks once before replacing them. Answer `y`. Each patch goes into its own folder, so the patches never overwrite each other or the main game.
 
 ```bash
 cd <VCDIR>
