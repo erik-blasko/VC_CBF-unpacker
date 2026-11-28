@@ -1,4 +1,4 @@
-# Vietcong CBF Unpacker v1.0.0
+# Vietcong CBF Unpacker v1.0.1
 
 Python unpacker for CBF archives from the game **Vietcong** (2003, Pterodon/Illusion Softworks).
 
@@ -33,7 +33,9 @@ All commands below are for **Windows PowerShell** (or Command Prompt). On Linux/
 
 ### Using the .exe
 
-`cbf_unpacker.exe` is a command-line tool. Double-clicking it only flashes a console window. Run it from PowerShell or Command Prompt instead. It takes the same arguments as the Python script. Replace `python cbf_unpacker.py` in the examples below with `cbf_unpacker.exe`:
+**Drag & drop (easiest):** drag one or more `.cbf` files onto `cbf_unpacker.exe` in Explorer. Each archive is extracted into a `.unpacked` folder next to it, and the window stays open until you press Enter. Double-clicking the .exe without any files shows a short help.
+
+**Command line:** the .exe takes the same arguments as the Python script. Replace `python cbf_unpacker.py` in the examples below with `cbf_unpacker.exe`:
 
 ```powershell
 .\cbf_unpacker.exe vietcong_cz_01.cbf .unpacked/VC
@@ -42,7 +44,15 @@ All commands below are for **Windows PowerShell** (or Command Prompt). On Linux/
 
 Tip: put `cbf_unpacker.exe` into your Vietcong folder (or anywhere on your `PATH`) so the archive paths stay short.
 
-> Some antivirus programs flag PyInstaller-built executables as suspicious (false positive). If this happens, use the Python script instead, or build the .exe yourself (see [Building the .exe](#building-the-exe)).
+### Windows security warnings
+
+The .exe is not code-signed, so Windows and browsers do not recognize it yet:
+
+- **Browser** ("not commonly downloaded"): choose *Keep* / *Keep anyway*.
+- **SmartScreen** ("Windows protected your PC"): click *More info* → *Run anyway*.
+- Alternatively, right-click the file → *Properties* → check *Unblock* → *OK*.
+
+Some antivirus programs also flag PyInstaller-built executables (false positive). You can compare the file with the SHA-256 checksum listed in the release notes, use the Python script instead, or build the .exe yourself (see [Building the .exe](#building-the-exe)).
 
 ### Extract entire CBF archive
 
@@ -118,7 +128,7 @@ The release executable is built with [PyInstaller](https://pyinstaller.org/):
 
 ```powershell
 python -m pip install pyinstaller
-python -m PyInstaller --onefile --console --name cbf_unpacker cbf_unpacker.py
+python -m PyInstaller --onefile --console --name cbf_unpacker --version-file version_info.txt cbf_unpacker.py
 ```
 
 The result is written to `dist\cbf_unpacker.exe`.

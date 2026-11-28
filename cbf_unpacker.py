@@ -23,7 +23,7 @@ from pathlib import Path
 # Constants
 # ============================================================================
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 
 CBF_SIGNATURE = b'BIGF'
 LZW_MAGIC = b'[..]'
@@ -282,7 +282,7 @@ def format_size(size):
         return f"{size / 1024:.1f} KB"
     return f"{size} B"
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description='Vietcong CBF Unpacker — extracts files from .CBF archives',
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -299,7 +299,7 @@ Examples:
     parser.add_argument('--filter', '-f', default=None, help='Extract only files matching extension (e.g. .dds)')
     parser.add_argument('--verbose', '-v', action='store_true', help='Show each extracted file')
     parser.add_argument('--quiet', '-q', action='store_true', help='Minimal output')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.list and not args.output:
         parser.error("Output directory required (or use --list)")
@@ -393,5 +393,50 @@ Examples:
         print()
 
 
+def launched_from_explorer():
+    """True if the program owns its console window, i.e. it was started by
+    double-click or drag & drop in Windows Explorer rather than from a shell."""
+    if os.name != 'nt':
+        return False
+    try:
+        import ctypes
+        buf = (ctypes.c_uint * 4)()
+        count = ctypes.windll.kernel32.GetConsoleProcessList(buf, 4)
+    except Exception:
+        return False
+    # A PyInstaller one-file .exe runs as two processes (bootloader + Python).
+    own = 2 if getattr(sys, 'frozen', False) else 1
+    return 0 < count <= own
+
+
+def run_from_explorer(paths):
+    """Double-click / drag & drop mode: keep the window open and extract each
+    dropped archive into a .unpacked folder next to it."""
+    if not paths:
+        print(f"\nVietcong CBF Unpacker v{VERSION}")
+        print(f"{'=' * 40}")
+        print("\n  This is a command-line tool.\n")
+        print("  Quick use: drag & drop one or more .cbf files onto this program.")
+        print("  Files are extracted into a '.unpacked' folder next to each archive.\n")
+        print("  Command line (PowerShell or cmd):")
+        print("    cbf_unpacker.exe <file.cbf> [output_dir] [--filter .dds] [--list]")
+        print("    cbf_unpacker.exe --help")
+    for path in paths:
+        out = str(Path(path).resolve().parent / '.unpacked')
+        try:
+            main([path, out])
+        except SystemExit:
+            pass
+        except Exception as e:
+            print(f"\n  ERROR: {path}: {e}")
+    try:
+        input("\nPress Enter to close this window...")
+    except EOFError:
+        pass
+
+
 if __name__ == '__main__':
-    main()
+    if launched_from_explorer():
+        run_from_explorer(sys.argv[1:])
+    else:
+        main()
