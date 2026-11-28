@@ -1,4 +1,4 @@
-# Vietcong CBF Unpacker v1.0.1
+# Vietcong CBF Unpacker v1.0.2
 
 Python unpacker for CBF archives from the game **Vietcong** (2003, Pterodon/Illusion Softworks).
 
@@ -33,9 +33,27 @@ All commands below are for **Windows PowerShell** (or Command Prompt). On Linux/
 
 ### Using the .exe
 
-**Drag & drop (easiest):** drag one or more `.cbf` files onto `cbf_unpacker.exe` in Explorer. Each archive is extracted into a `.unpacked` folder next to it, and the window stays open until you press Enter. Double-clicking the .exe without any files shows a short help.
+**Double-click:** opens an interactive prompt. Type a command and press Enter. The window stays open for more commands until you close it or type `exit`.
 
-**Command line:** the .exe takes the same arguments as the Python script. Replace `python cbf_unpacker.py` in the examples below with `cbf_unpacker.exe`:
+```
+cbf D:\Games\Vietcong> vietcong_cz_01.cbf .unpacked\VC
+cbf D:\Games\Vietcong> addons\reddawn\reddawn.cbf --filter .bes
+cbf D:\Games\Vietcong> vietcong_101.cbf --list
+```
+
+| Command | Description |
+|---------|-------------|
+| `<file.cbf> [output_dir] [options]` | Extract an archive (same options as below). Without `output_dir`, files go to a `.unpacked` folder next to the archive. |
+| `cd <folder>` | Change the current folder |
+| `help` / `help options` | Show help / all options |
+| `cls` | Clear the screen |
+| `exit` | Close the program |
+
+You can drag a `.cbf` file into the window to paste its path. Commands copied from this README (`python cbf_unpacker.py ...`) also work as typed.
+
+**Drag & drop:** drag one or more `.cbf` files onto `cbf_unpacker.exe` in Explorer. Each archive is extracted into a `.unpacked` folder next to it, and the interactive prompt opens afterwards.
+
+**Command line:** in PowerShell or Command Prompt, the .exe takes the same arguments as the Python script. Replace `python cbf_unpacker.py` in the examples below with `cbf_unpacker.exe`:
 
 ```powershell
 .\cbf_unpacker.exe vietcong_cz_01.cbf .unpacked/VC

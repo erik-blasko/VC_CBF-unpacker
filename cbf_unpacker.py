@@ -17,13 +17,14 @@ import os
 import sys
 import argparse
 import time
+import re
 from pathlib import Path
 
 # ============================================================================
 # Constants
 # ============================================================================
 
-VERSION = '1.0.1'
+VERSION = '1.0.2'
 
 CBF_SIGNATURE = b'BIGF'
 LZW_MAGIC = b'[..]'
@@ -282,8 +283,9 @@ def format_size(size):
         return f"{size / 1024:.1f} KB"
     return f"{size} B"
 
-def main(argv=None):
+def main(argv=None, prog=None, output_next_to_archive=False):
     parser = argparse.ArgumentParser(
+        prog=prog,
         description='Vietcong CBF Unpacker — extracts files from .CBF archives',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
@@ -294,15 +296,18 @@ Examples:
   %(prog)s game.cbf --list                  List files without extracting
         """)
     parser.add_argument('cbf', help='Input .CBF archive')
-    parser.add_argument('output', nargs='?', default='.unpacked', help='Output directory (default: .unpacked)')
+    parser.add_argument('output', nargs='?', default=None, help='Output directory (default: .unpacked)')
     parser.add_argument('--list', '-l', action='store_true', help='List files without extracting')
     parser.add_argument('--filter', '-f', default=None, help='Extract only files matching extension (e.g. .dds)')
     parser.add_argument('--verbose', '-v', action='store_true', help='Show each extracted file')
     parser.add_argument('--quiet', '-q', action='store_true', help='Minimal output')
     args = parser.parse_args(argv)
 
-    if not args.list and not args.output:
-        parser.error("Output directory required (or use --list)")
+    if args.output is None:
+        if output_next_to_archive:
+            args.output = str(Path(args.cbf).resolve().parent / '.unpacked')
+        else:
+            args.output = '.unpacked'
 
     if not os.path.exists(args.cbf):
         print(f"Error: File not found: {args.cbf}")
@@ -409,30 +414,100 @@ def launched_from_explorer():
     return 0 < count <= own
 
 
-def run_from_explorer(paths):
-    """Double-click / drag & drop mode: keep the window open and extract each
-    dropped archive into a .unpacked folder next to it."""
-    if not paths:
-        print(f"\nVietcong CBF Unpacker v{VERSION}")
-        print(f"{'=' * 40}")
-        print("\n  This is a command-line tool.\n")
-        print("  Quick use: drag & drop one or more .cbf files onto this program.")
-        print("  Files are extracted into a '.unpacked' folder next to each archive.\n")
-        print("  Command line (PowerShell or cmd):")
-        print("    cbf_unpacker.exe <file.cbf> [output_dir] [--filter .dds] [--list]")
-        print("    cbf_unpacker.exe --help")
-    for path in paths:
-        out = str(Path(path).resolve().parent / '.unpacked')
-        try:
-            main([path, out])
-        except SystemExit:
-            pass
-        except Exception as e:
-            print(f"\n  ERROR: {path}: {e}")
+INTERACTIVE_HELP = """
+  Commands:
+    <file.cbf> [output_dir] [options]   Extract an archive
+    cd <folder>                         Change the current folder
+    help                                Show this help
+    help options                        Show all options
+    exit                                Close the program
+
+  Options:
+    --list, -l          List files without extracting
+    --filter, -f .ext   Extract only one file type (e.g. .dds, .bes)
+    --verbose, -v       Show each extracted file
+
+  Without output_dir, files go to a '.unpacked' folder next to the archive.
+  Tip: drag a .cbf file into this window to paste its path.
+
+  Examples:
+    cd "D:\\Games\\Vietcong"
+    vietcong_en_01.cbf .unpacked\\VC
+    addons\\reddawn\\reddawn.cbf --filter .bes
+    vietcong_101.cbf --list
+"""
+
+# Leading tokens dropped from interactive input, so that commands copied
+# from the README (e.g. "python cbf_unpacker.py ...") work as typed.
+_PROGRAM_TOKENS = {'python', 'python3', 'py', 'python.exe',
+                   'cbf_unpacker', 'cbf_unpacker.exe', 'cbf_unpacker.py'}
+
+
+def split_command(line):
+    """Split a command line into arguments. Double quotes group words;
+    backslashes are kept as-is (Windows paths)."""
+    tokens = [q if q else w for q, w in re.findall(r'"([^"]*)"|(\S+)', line)]
+    while tokens and os.path.basename(tokens[0]).lower() in _PROGRAM_TOKENS:
+        tokens.pop(0)
+    return tokens
+
+
+def run_command(argv):
+    """Run one extraction command without leaving the interactive session."""
     try:
-        input("\nPress Enter to close this window...")
-    except EOFError:
-        pass
+        main(argv, prog='cbf', output_next_to_archive=True)
+    except SystemExit:
+        pass  # argparse errors / --help / file not found
+    except KeyboardInterrupt:
+        print("\n  Cancelled.")
+    except Exception as e:
+        print(f"\n  ERROR: {e}")
+
+
+def run_from_explorer(paths):
+    """Double-click / drag & drop mode: an interactive prompt that stays open
+    until the user types 'exit' or closes the window."""
+    print(f"\nVietcong CBF Unpacker v{VERSION}")
+    print(f"{'=' * 40}")
+
+    for path in paths:  # files dropped onto the .exe
+        run_command([path])
+
+    print(INTERACTIVE_HELP)
+    while True:
+        try:
+            line = input(f"cbf {os.getcwd()}> ").strip()
+        except EOFError:
+            return
+        except KeyboardInterrupt:
+            print()
+            continue
+
+        tokens = split_command(line)
+        if not tokens:
+            continue
+        cmd = tokens[0].lower()
+
+        if cmd in ('exit', 'quit'):
+            return
+        elif cmd in ('help', '?', '/?'):
+            if len(tokens) > 1:
+                run_command(['--help'])
+            else:
+                print(INTERACTIVE_HELP)
+        elif cmd == 'cd':
+            if len(tokens) == 1:
+                print(f"  {os.getcwd()}")
+                continue
+            try:
+                os.chdir(os.path.expandvars(os.path.expanduser(' '.join(tokens[1:]))))
+            except OSError as e:
+                print(f"  Cannot change folder: {e.strerror}")
+        elif cmd in ('cls', 'clear'):
+            os.system('cls' if os.name == 'nt' else 'clear')
+        else:
+            run_command(tokens)
+            print()
 
 
 if __name__ == '__main__':
