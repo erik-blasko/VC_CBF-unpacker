@@ -17,7 +17,7 @@ Larger files in CBF archives are split into multiple consecutive LZW chunks. Eac
 
 ## Download
 
-Get the latest version from the [Releases](https://github.com/erik-blasko/VC_Unpacker-cbf/releases) page:
+Get the latest version from the [Releases](https://github.com/erik-blasko/VC_CBF-unpacker/releases) page:
 
 - **`cbf_unpacker.exe`** — standalone Windows executable, no Python needed
 - **`cbf_unpacker.py`** — Python script for any platform

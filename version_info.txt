@@ -17,7 +17,7 @@ VSVersionInfo(
         StringStruct('OriginalFilename', 'cbf_unpacker.exe'),
         StringStruct('ProductName', 'Vietcong CBF Unpacker'),
         StringStruct('ProductVersion', '1.0.3'),
-        StringStruct('Comments', 'https://github.com/erik-blasko/VC_Unpacker-cbf')
+        StringStruct('Comments', 'https://github.com/erik-blasko/VC_CBF-unpacker')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
